@@ -12,5 +12,9 @@
     "allowedDomains": [
       "none"
     ]
-  }
+  },
+  "menu": [
+    { "name": "Paste from Clipboard", "command": "clipboard" },
+    { "name": "Import File", "command": "file" }
+  ]
 }

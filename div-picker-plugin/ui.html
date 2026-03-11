@@ -3,258 +3,169 @@
 <head>
   <meta charset="utf-8">
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
       background: #2c2c2c;
-      color: #e0e0e0;
-      padding: 20px;
+      color: #e0e0e8;
       height: 100vh;
-      display: flex;
-      flex-direction: column;
-    }
-
-    h1 {
-      font-size: 18px;
-      font-weight: 600;
-      margin-bottom: 4px;
-      color: #ffffff;
-    }
-
-    .subtitle {
-      font-size: 12px;
-      color: #999;
-      margin-bottom: 16px;
-    }
-
-    .paste-zone {
-      width: 100%;
-      height: 80px;
-      background: #1e1e1e;
-      border: 2px dashed #555;
-      border-radius: 8px;
-      color: #888;
-      font-size: 13px;
-      font-family: inherit;
-      padding: 12px;
-      resize: none;
-      outline: none;
-      transition: border-color 0.15s;
-      text-align: center;
       display: flex;
       align-items: center;
       justify-content: center;
-      cursor: text;
+      padding: 0 16px;
+      overflow: hidden;
     }
-
-    .paste-zone:focus {
-      border-color: #7c5cfc;
-      color: #aaa;
-    }
-
-    .paste-zone.ready {
-      border-color: #4ecb71;
-    }
-
-    .convert-btn {
-      width: 100%;
-      padding: 14px 20px;
-      margin-top: 12px;
-      background: #7c5cfc;
-      color: #ffffff;
-      border: none;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s ease;
-      letter-spacing: 0.2px;
-    }
-
-    .convert-btn:hover {
-      background: #6a4ae0;
-    }
-
-    .convert-btn:active {
-      background: #5a3cc8;
-      transform: scale(0.99);
-    }
-
-    .convert-btn:disabled {
-      background: #555;
-      cursor: not-allowed;
-      opacity: 0.7;
-    }
-
-    .status-area {
-      margin-top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .status-message {
+    .hint {
       font-size: 12px;
       color: #999;
-      min-height: 18px;
-      line-height: 18px;
-    }
-
-    .status-message.success { color: #4ecb71; }
-    .status-message.error { color: #f06; }
-    .status-message.progress { color: #7c5cfc; }
-
-    .progress-bar-container {
-      width: 100%;
-      height: 4px;
-      background: #444;
-      border-radius: 2px;
-      overflow: hidden;
       display: none;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
     }
-
-    .progress-bar-container.visible { display: block; }
-
-    .progress-bar {
-      height: 100%;
-      background: #7c5cfc;
-      border-radius: 2px;
-      width: 0%;
-      transition: width 0.3s ease;
-    }
-
-    .help-text {
-      margin-top: auto;
+    .hint.active { display: flex; }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      background: #3a3a3a;
+      border: 1px solid #4a4a4a;
+      border-radius: 4px;
+      font-family: inherit;
       font-size: 11px;
-      color: #666;
-      line-height: 1.5;
+      color: #ccc;
+    }
+    .file-btn {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      background: #3a3a3a;
+      color: #e0e0e8;
+      border: 1px solid #4a4a4a;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .file-btn:hover { background: #4a4a4a; }
+    .file-btn:active { background: #333; }
+    .file-btn.active { display: flex; }
+    .file-btn svg { width: 14px; height: 14px; }
+    /* Hidden paste target */
+    #pasteTarget {
+      position: absolute;
+      left: -9999px;
+      top: -9999px;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
     }
   </style>
 </head>
 <body>
-  <h1>Div Picker</h1>
-  <p class="subtitle">Paste your copied element here</p>
-
-  <textarea id="pasteZone" class="paste-zone" placeholder="Click here then Cmd+V / Ctrl+V" spellcheck="false"></textarea>
-
-  <button id="convertBtn" class="convert-btn" disabled>Convert to Figma</button>
-
-  <div class="status-area">
-    <div class="progress-bar-container" id="progressContainer">
-      <div class="progress-bar" id="progressBar"></div>
-    </div>
-    <p class="status-message" id="status">Pick an element with the browser extension, then paste here.</p>
+  <div id="clipboardHint" class="hint">
+    Press <kbd>Cmd+V</kbd> to import element
   </div>
+  <button id="fileBtn" class="file-btn">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+    </svg>
+    Select .divpicker.json
+  </button>
+  <textarea id="pasteTarget" spellcheck="false"></textarea>
+  <input type="file" id="fileInput" accept=".json" style="display:none">
 
   <script>
-    var pasteZone = document.getElementById('pasteZone');
-    var convertBtn = document.getElementById('convertBtn');
-    var statusEl = document.getElementById('status');
-    var progressContainer = document.getElementById('progressContainer');
-    var progressBar = document.getElementById('progressBar');
-    var pendingData = null;
+    var pasteTarget = document.getElementById('pasteTarget');
+    var fileInput = document.getElementById('fileInput');
+    var clipboardHint = document.getElementById('clipboardHint');
+    var fileBtn = document.getElementById('fileBtn');
+    var currentMode = 'clipboard';
 
-    function setStatus(text, type) {
-      statusEl.textContent = text;
-      statusEl.className = 'status-message' + (type ? ' ' + type : '');
+    function convert(data) {
+      parent.postMessage({ pluginMessage: { type: 'paste', data: data } }, '*');
     }
 
-    function setProgress(percent) {
-      progressContainer.classList.add('visible');
-      progressBar.style.width = percent + '%';
+    // ── Clipboard mode ──
+    function initClipboard() {
+      clipboardHint.classList.add('active');
+      fileBtn.classList.remove('active');
+      pasteTarget.focus();
     }
 
-    function hideProgress() {
-      progressContainer.classList.remove('visible');
-      progressBar.style.width = '0%';
-    }
+    window.addEventListener('focus', function() {
+      if (currentMode === 'clipboard') pasteTarget.focus();
+    });
+    document.addEventListener('click', function(e) {
+      if (currentMode === 'clipboard' && e.target !== fileBtn) pasteTarget.focus();
+    });
 
-    // Auto-focus the textarea so paste goes here, not to Figma canvas
-    pasteZone.focus();
-    window.addEventListener('focus', function() { pasteZone.focus(); });
-
-    // Intercept paste
-    pasteZone.addEventListener('paste', function(e) {
+    pasteTarget.addEventListener('paste', function(e) {
       e.preventDefault();
       e.stopPropagation();
       var text = (e.clipboardData || window.clipboardData).getData('text');
+      if (!text || !text.trim()) return;
 
-      if (!text || !text.trim()) {
-        setStatus('Clipboard is empty.', 'error');
-        return;
-      }
-
+      var data;
       try {
-        pendingData = JSON.parse(text);
+        data = JSON.parse(text);
       } catch (err) {
-        setStatus('Not valid Div Picker data.', 'error');
-        pasteZone.value = '';
-        pendingData = null;
-        convertBtn.disabled = true;
         return;
       }
 
-      // Show a summary instead of raw JSON
-      var summary = pendingData.tag || 'element';
-      var childCount = pendingData.children ? pendingData.children.length : 0;
-      pasteZone.value = '<' + summary + '> with ' + childCount + ' children — ready!';
-      pasteZone.classList.add('ready');
-      convertBtn.disabled = false;
-      setStatus('Element loaded. Click "Convert to Figma" to create it.', 'success');
+      clipboardHint.classList.remove('active');
+      convert(data);
     });
 
-    // Prevent typing in the textarea (only paste allowed)
-    pasteZone.addEventListener('keydown', function(e) {
+    pasteTarget.addEventListener('keydown', function(e) {
       if (!((e.ctrlKey || e.metaKey) && e.key === 'v')) {
-        if (e.key !== 'Tab') {
-          e.preventDefault();
-        }
+        e.preventDefault();
       }
     });
 
-    // Convert button
-    convertBtn.addEventListener('click', function() {
-      if (!pendingData) return;
+    // ── File mode ──
+    function initFile() {
+      clipboardHint.classList.remove('active');
+      fileBtn.classList.add('active');
+    }
 
-      convertBtn.disabled = true;
-      setStatus('Creating Figma nodes...', 'progress');
-      setProgress(10);
-
-      parent.postMessage({ pluginMessage: { type: 'paste', data: pendingData } }, '*');
+    fileBtn.addEventListener('click', function() {
+      fileInput.click();
     });
 
-    // Messages from plugin code
+    fileInput.addEventListener('change', function() {
+      var file = fileInput.files[0];
+      if (!file) return;
+
+      fileBtn.classList.remove('active');
+      var reader = new FileReader();
+      reader.onload = function(e) {
+        var data;
+        try {
+          data = JSON.parse(e.target.result);
+        } catch (err) {
+          return;
+        }
+        convert(data);
+      };
+      reader.readAsText(file);
+    });
+
+    // ── Init from code.js ──
     window.onmessage = function(event) {
       var msg = event.data.pluginMessage;
       if (!msg) return;
 
-      if (msg.type === 'done') {
-        setProgress(100);
-        var doneMsg = 'Done! Element created on canvas.';
-        if (msg.fonts) doneMsg += '\nFonts: ' + msg.fonts;
-        setStatus(doneMsg, 'success');
-        convertBtn.disabled = false;
-        pasteZone.value = '';
-        pasteZone.classList.remove('ready');
-        pendingData = null;
-        convertBtn.disabled = true;
-        setTimeout(hideProgress, 2000);
-      }
-
-      if (msg.type === 'error') {
-        hideProgress();
-        setStatus('Error: ' + (msg.message || 'Unknown error'), 'error');
-        convertBtn.disabled = false;
-      }
-
-      if (msg.type === 'progress') {
-        setProgress(msg.percent || 50);
-        setStatus(msg.message || 'Working...', 'progress');
+      if (msg.type === 'init') {
+        currentMode = msg.command || 'clipboard';
+        if (currentMode === 'clipboard') {
+          initClipboard();
+        } else {
+          initFile();
+        }
       }
     };
   </script>

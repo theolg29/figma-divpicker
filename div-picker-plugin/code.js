@@ -1,27 +1,41 @@
 // Div Picker — Figma Plugin
 // Converts a JSON DOM tree (with computed styles) into editable Figma nodes.
 
-figma.showUI(__html__, { width: 300, height: 320, themeColors: true });
+var command = figma.command || 'clipboard';
+
+// Tiny visible UI — clipboard needs a paste target, file needs a file picker.
+// Real feedback comes from figma.notify().
+figma.showUI(__html__, { width: 280, height: 44, themeColors: true });
+figma.ui.postMessage({ type: 'init', command: command });
 
 // ---------------------------------------------------------------------------
 // Message handler
 // ---------------------------------------------------------------------------
 
+var _activeNotify = null;
+
 figma.ui.onmessage = async function(msg) {
+  if (msg.type === 'cancel') {
+    figma.closePlugin();
+    return;
+  }
   if (msg.type === 'paste') {
     try {
-      figma.ui.postMessage({ type: 'progress', percent: 20, message: 'Building node tree...' });
+      if (_activeNotify) _activeNotify.cancel();
+      _activeNotify = figma.notify('Converting to Figma...', { timeout: 60000 });
 
       var node = await createNode(msg.data, null);
 
+      if (_activeNotify) _activeNotify.cancel();
+
       if (!node) {
-        figma.ui.postMessage({ type: 'error', message: 'No valid node data found.' });
+        figma.notify('No valid node data found.', { error: true });
+        figma.closePlugin();
         return;
       }
 
       figma.currentPage.appendChild(node);
 
-      // Place at the center of the current viewport
       var center = figma.viewport.center;
       node.x = center.x - node.width / 2;
       node.y = center.y - node.height / 2;
@@ -30,9 +44,14 @@ figma.ui.onmessage = async function(msg) {
       figma.viewport.scrollAndZoomIntoView([node]);
 
       var fontReport = Object.keys(_fontsUsed).join(', ');
-      figma.ui.postMessage({ type: 'done', fonts: fontReport });
+      var doneMsg = 'Element created on canvas';
+      if (fontReport) doneMsg += ' — ' + fontReport;
+      figma.notify(doneMsg, { timeout: 4000 });
+      figma.closePlugin();
     } catch (e) {
-      figma.ui.postMessage({ type: 'error', message: e.message || String(e) });
+      if (_activeNotify) _activeNotify.cancel();
+      figma.notify('Error: ' + (e.message || String(e)), { error: true });
+      figma.closePlugin();
     }
   }
 };
@@ -198,10 +217,28 @@ async function loadFont(family, weight) {
 // ---------------------------------------------------------------------------
 
 // CSS block-level display values that stack children vertically
-var BLOCK_DISPLAYS = ['block', 'list-item', 'table', 'flow-root'];
+var BLOCK_DISPLAYS = ['block', 'list-item', 'flow-root'];
 
 function isFlex(s) {
   return s.display === 'flex' || s.display === 'inline-flex';
+}
+
+function isGrid(s) {
+  return s.display === 'grid' || s.display === 'inline-grid';
+}
+
+var TABLE_ROW_DISPLAYS = ['table-row'];
+var TABLE_CONTAINER_DISPLAYS = [
+  'table', 'inline-table',
+  'table-row-group', 'table-header-group', 'table-footer-group',
+];
+
+function isTableRow(s) {
+  return TABLE_ROW_DISPLAYS.indexOf(s.display) !== -1;
+}
+
+function isTableContainer(s) {
+  return TABLE_CONTAINER_DISPLAYS.indexOf(s.display) !== -1;
 }
 
 function isBlock(s) {
@@ -219,6 +256,18 @@ function getParentLayout(parentData) {
       direction: ps.flexDirection === 'column' ? 'VERTICAL' : 'HORIZONTAL',
       alignItems: ps.alignItems || 'stretch',
     };
+  }
+
+  if (isGrid(ps)) {
+    return { type: 'grid', direction: 'HORIZONTAL', alignItems: 'normal' };
+  }
+
+  if (isTableRow(ps)) {
+    return { type: 'table-row', direction: 'HORIZONTAL', alignItems: 'stretch' };
+  }
+
+  if (isTableContainer(ps)) {
+    return { type: 'table-container', direction: 'VERTICAL', alignItems: 'stretch' };
   }
 
   if (isBlock(ps)) {
@@ -242,6 +291,23 @@ function applyChildSizing(childNode, childData, parentData) {
   var alignSelf = cs.alignSelf || '';
   var isTextNode = childData.type === 'text';
   var isMultiLine = cs._isMultiLine === true;
+
+  if (layout.type === 'grid') {
+    // Grid children keep their computed sizes from bounding rects
+    return;
+  }
+
+  if (layout.type === 'table-row') {
+    // Table cells stretch vertically within the row
+    childNode.layoutSizingVertical = 'FILL';
+    return;
+  }
+
+  if (layout.type === 'table-container') {
+    // Table rows fill the container width
+    childNode.layoutSizingHorizontal = 'FILL';
+    return;
+  }
 
   if (layout.type === 'block') {
     // In CSS block layout, children take 100% width by default
@@ -460,15 +526,28 @@ async function createFrameNode(data, parentData) {
   var hasChildren = data.children && data.children.length > 0;
   var useAutoLayout = false;
   var layoutDirection = 'VERTICAL';
+  var layoutType = 'none'; // flex | grid | table-row | table-container | block
 
   if (isFlex(s)) {
-    // CSS Flex → Figma auto-layout
     useAutoLayout = true;
     layoutDirection = s.flexDirection === 'column' ? 'VERTICAL' : 'HORIZONTAL';
-  } else if (isBlock(s) && hasChildren) {
-    // CSS block → VERTICAL auto-layout (block children stack vertically)
+    layoutType = 'flex';
+  } else if (isGrid(s) && hasChildren) {
+    useAutoLayout = true;
+    layoutDirection = 'HORIZONTAL';
+    layoutType = 'grid';
+  } else if (isTableRow(s) && hasChildren) {
+    useAutoLayout = true;
+    layoutDirection = 'HORIZONTAL';
+    layoutType = 'table-row';
+  } else if (isTableContainer(s) && hasChildren) {
     useAutoLayout = true;
     layoutDirection = 'VERTICAL';
+    layoutType = 'table-container';
+  } else if (isBlock(s) && hasChildren) {
+    useAutoLayout = true;
+    layoutDirection = 'VERTICAL';
+    layoutType = 'block';
   }
 
   if (useAutoLayout) {
@@ -476,7 +555,7 @@ async function createFrameNode(data, parentData) {
     frame.primaryAxisSizingMode = 'FIXED';
     frame.counterAxisSizingMode = 'FIXED';
 
-    if (isFlex(s)) {
+    if (layoutType === 'flex') {
       // Gap
       frame.itemSpacing = parseFloat(s.gap) || 0;
 
@@ -502,6 +581,23 @@ async function createFrameNode(data, parentData) {
       if (s.flexWrap === 'wrap' || s.flexWrap === 'wrap-reverse') {
         frame.layoutWrap = 'WRAP';
       }
+    } else if (layoutType === 'grid') {
+      // CSS Grid → Figma HORIZONTAL wrap auto-layout
+      frame.layoutWrap = 'WRAP';
+      frame.itemSpacing = parseFloat(s.columnGap) || parseFloat(s.gap) || 0;
+      frame.counterAxisSpacing = parseFloat(s.rowGap) || parseFloat(s.gap) || 0;
+      frame.primaryAxisAlignItems = 'MIN';
+      frame.counterAxisAlignItems = 'MIN';
+    } else if (layoutType === 'table-row') {
+      // Table row → horizontal, cells side by side
+      frame.itemSpacing = 0;
+      frame.primaryAxisAlignItems = 'MIN';
+      frame.counterAxisAlignItems = 'MIN';
+    } else if (layoutType === 'table-container') {
+      // Table / tbody / thead → vertical, rows stacked
+      frame.itemSpacing = 0;
+      frame.primaryAxisAlignItems = 'MIN';
+      frame.counterAxisAlignItems = 'MIN';
     } else {
       // Block layout: no gap, stack from top, children will FILL horizontally
       frame.itemSpacing = 0;

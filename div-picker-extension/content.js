@@ -9,13 +9,19 @@
 (() => {
   "use strict";
 
-  // Guard against double-injection
-  if (window.__divPickerActive) return;
-  window.__divPickerActive = true;
+  // Guard against double-injection of the script itself.
+  // The mode message listener persists so the popup can re-trigger modes.
+  if (window.__divPickerInjected) {
+    return;
+  }
+  window.__divPickerInjected = true;
 
   // ────────────────────────────────────────────
   // Constants
   // ────────────────────────────────────────────
+
+  const ACCENT = "#3b82f6";
+  const ACCENT_BG = "rgba(59, 130, 246, 0.08)";
 
   /** Tags that should be skipped during extraction. */
   const SKIP_TAGS = new Set([
@@ -38,66 +44,131 @@
     "textAlign", "textDecoration", "textTransform",
     "boxShadow", "backgroundImage",
     "overflow", "position", "flexWrap",
+    "gridTemplateColumns", "columnGap", "rowGap",
   ];
 
   // ────────────────────────────────────────────
-  // Overlay UI
+  // In-page toast (spinner / success feedback)
   // ────────────────────────────────────────────
 
-  /** The highlight overlay that follows the hovered element. */
-  const overlay = document.createElement("div");
-  overlay.id = "__divPickerOverlay";
-  Object.assign(overlay.style, {
-    position: "fixed",
-    pointerEvents: "none",
-    zIndex: "2147483647",
-    border: "2px solid #7c5cfc",
-    backgroundColor: "rgba(124, 92, 252, 0.08)",
-    transition: "top .06s, left .06s, width .06s, height .06s",
-    borderRadius: "3px",
-    display: "none",
-  });
+  let toastEl = null;
 
-  /** Small tooltip showing tag + class near the hovered element. */
-  const tooltip = document.createElement("div");
-  Object.assign(tooltip.style, {
-    position: "fixed",
-    pointerEvents: "none",
-    zIndex: "2147483647",
-    background: "#1e1e1e",
-    color: "#fff",
-    fontSize: "11px",
-    fontFamily: "monospace",
-    padding: "3px 8px",
-    borderRadius: "4px",
-    whiteSpace: "nowrap",
-    display: "none",
-    maxWidth: "350px",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-  });
+  function showToast(text, state) {
+    if (!toastEl) {
+      toastEl = document.createElement("div");
+      toastEl.id = "__divPickerToast";
+      document.documentElement.appendChild(toastEl);
+    }
 
-  document.documentElement.appendChild(overlay);
-  document.documentElement.appendChild(tooltip);
+    const checkSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const downloadSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2v8m0 0l-3-3m3 3l3-3M3 12h10" stroke="#34d399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+    let icon = checkSvg;
+    if (state === "downloaded") icon = downloadSvg;
+
+    toastEl.innerHTML = icon + `<span>${text}</span>`;
+
+    Object.assign(toastEl.style, {
+      position: "fixed",
+      bottom: "20px",
+      left: "50%",
+      transform: "translateX(-50%)",
+      zIndex: "2147483647",
+      display: "flex",
+      alignItems: "center",
+      gap: "8px",
+      padding: "10px 18px",
+      background: "#1a1a1f",
+      color: "#e0e0e8",
+      fontSize: "13px",
+      fontFamily: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif",
+      fontWeight: "500",
+      borderRadius: "10px",
+      border: "1px solid #2a2a30",
+      boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
+      opacity: "1",
+      transition: "opacity 0.3s",
+      pointerEvents: "none",
+    });
+  }
+
+  function hideToast() {
+    if (toastEl) {
+      toastEl.style.opacity = "0";
+      setTimeout(() => {
+        if (toastEl) { toastEl.remove(); toastEl = null; }
+      }, 300);
+    }
+  }
 
   // ────────────────────────────────────────────
-  // Picker event handlers
+  // Picker mode (overlay + click selection)
   // ────────────────────────────────────────────
 
-  let hoveredEl = null;
+  let overlay, tooltip, hoveredEl;
+
+  function startPicker() {
+    if (window.__divPickerActive) return;
+    window.__divPickerActive = true;
+
+    overlay = document.createElement("div");
+    overlay.id = "__divPickerOverlay";
+    Object.assign(overlay.style, {
+      position: "fixed",
+      pointerEvents: "none",
+      zIndex: "2147483647",
+      border: "2px solid " + ACCENT,
+      backgroundColor: ACCENT_BG,
+      transition: "top .06s, left .06s, width .06s, height .06s",
+      borderRadius: "3px",
+      display: "none",
+    });
+
+    tooltip = document.createElement("div");
+    Object.assign(tooltip.style, {
+      position: "fixed",
+      pointerEvents: "none",
+      zIndex: "2147483647",
+      background: "#1a1a1f",
+      color: "#e0e0e8",
+      fontSize: "11px",
+      fontFamily: "-apple-system, BlinkMacSystemFont, monospace",
+      padding: "3px 8px",
+      borderRadius: "4px",
+      border: "1px solid #2a2a30",
+      whiteSpace: "nowrap",
+      display: "none",
+      maxWidth: "350px",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+    });
+
+    document.documentElement.appendChild(overlay);
+    document.documentElement.appendChild(tooltip);
+
+    hoveredEl = null;
+
+    document.addEventListener("mousemove", onMouseMove, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("mousedown", blockEvent, true);
+    document.addEventListener("mouseup", blockEvent, true);
+    document.addEventListener("pointerdown", blockEvent, true);
+    document.addEventListener("pointerup", blockEvent, true);
+    document.addEventListener("keydown", onKeyDown, true);
+  }
 
   function onMouseMove(e) {
     const target = e.target;
     if (
       target === overlay ||
       target === tooltip ||
+      target === toastEl ||
       target === document.documentElement
     ) return;
 
     hoveredEl = target;
     const rect = target.getBoundingClientRect();
 
-    // Position overlay
     Object.assign(overlay.style, {
       display: "block",
       top: rect.top + "px",
@@ -106,14 +177,12 @@
       height: rect.height + "px",
     });
 
-    // Build tooltip label: tag.class1.class2
     const tag = target.tagName.toLowerCase();
     const cls = target.className && typeof target.className === "string"
       ? "." + target.className.trim().split(/\s+/).join(".")
       : "";
-    const label = tag + cls;
 
-    tooltip.textContent = label;
+    tooltip.textContent = tag + cls;
     Object.assign(tooltip.style, {
       display: "block",
       top: Math.max(0, rect.top - 26) + "px",
@@ -132,32 +201,22 @@
   function onKeyDown(e) {
     if (e.key === "Escape") {
       e.preventDefault();
-      cleanup();
+      cleanupPicker();
       sendStatus("cancelled");
     }
   }
 
-  /** Block all click-like events during picking. */
   function blockEvent(e) {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
   }
 
-  // Attach listeners (capture phase so we intercept before the page)
-  document.addEventListener("mousemove", onMouseMove, true);
-  document.addEventListener("click", onClick, true);
-  document.addEventListener("mousedown", blockEvent, true);
-  document.addEventListener("mouseup", blockEvent, true);
-  document.addEventListener("pointerdown", blockEvent, true);
-  document.addEventListener("pointerup", blockEvent, true);
-  document.addEventListener("keydown", onKeyDown, true);
-
   // ────────────────────────────────────────────
   // Cleanup
   // ────────────────────────────────────────────
 
-  function cleanup() {
+  function cleanupPicker() {
     document.removeEventListener("mousemove", onMouseMove, true);
     document.removeEventListener("click", onClick, true);
     document.removeEventListener("mousedown", blockEvent, true);
@@ -165,8 +224,8 @@
     document.removeEventListener("pointerdown", blockEvent, true);
     document.removeEventListener("pointerup", blockEvent, true);
     document.removeEventListener("keydown", onKeyDown, true);
-    overlay.remove();
-    tooltip.remove();
+    if (overlay) overlay.remove();
+    if (tooltip) tooltip.remove();
     window.__divPickerActive = false;
   }
 
@@ -186,12 +245,7 @@
   // Image → base64
   // ────────────────────────────────────────────
 
-  /**
-   * Convert an <img> element to a base64 data-URL via an offscreen canvas.
-   * Returns null for cross-origin images that taint the canvas.
-   */
   async function imageToBase64(img) {
-    // Try 1: canvas (works for same-origin and CORS-enabled images)
     try {
       if (!img.complete) {
         await new Promise((resolve, reject) => {
@@ -212,7 +266,6 @@
       // Canvas failed — try fetch fallback
     }
 
-    // Try 2: fetch the image URL directly and convert blob to base64
     try {
       const url = img.src || img.currentSrc;
       if (!url || url.startsWith("data:")) return null;
@@ -234,9 +287,6 @@
   // DOM extraction
   // ────────────────────────────────────────────
 
-  /**
-   * Determine the Figma-friendly node type for an element.
-   */
   function nodeType(el) {
     const tag = el.tagName;
     if (tag === "IMG") return "image";
@@ -244,9 +294,6 @@
     return "frame";
   }
 
-  /**
-   * Check if an element should be skipped.
-   */
   function shouldSkip(el) {
     if (SKIP_TAGS.has(el.tagName)) return true;
     const cs = getComputedStyle(el);
@@ -256,30 +303,21 @@
     return false;
   }
 
-  /**
-   * Clean up font-family: resolve obfuscated names from Next.js / Webpack
-   * e.g. "__Inter_abc123", "__Inter_Fallback_def" → "Inter"
-   */
   function cleanFontFamily(raw) {
     if (!raw) return raw;
     return raw.split(",").map(f => {
       let name = f.trim().replace(/^["']|["']$/g, "");
-      // Next.js pattern: __FontName_hash or __Font_Name_Fallback_hash
       if (name.startsWith("__")) {
         name = name
-          .replace(/^__/, "")           // remove leading __
-          .replace(/_[a-f0-9]{6,}$/i, "") // remove trailing hash
-          .replace(/_Fallback$/i, "")   // remove _Fallback suffix
-          .replace(/_/g, " ");          // underscores to spaces
+          .replace(/^__/, "")
+          .replace(/_[a-f0-9]{6,}$/i, "")
+          .replace(/_Fallback$/i, "")
+          .replace(/_/g, " ");
       }
       return name;
     }).join(", ");
   }
 
-  /**
-   * Convert any CSS color string to classic rgb()/rgba() format
-   * by painting it on a temporary canvas context.
-   */
   const _colorCanvas = document.createElement("canvas");
   _colorCanvas.width = 1;
   _colorCanvas.height = 1;
@@ -287,9 +325,7 @@
 
   function normalizeColor(cssColor) {
     if (!cssColor || cssColor === "transparent" || cssColor === "rgba(0, 0, 0, 0)") return cssColor;
-    // Already in rgb/rgba format → skip
     if (cssColor.startsWith("rgb")) return cssColor;
-    // Use canvas to convert any CSS color to rgba
     try {
       _colorCtx.clearRect(0, 0, 1, 1);
       _colorCtx.fillStyle = cssColor;
@@ -304,7 +340,6 @@
     }
   }
 
-  /** Color-related CSS properties that need normalization */
   const COLOR_KEYS = new Set([
     "backgroundColor", "color",
     "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor",
@@ -316,54 +351,40 @@
     const styles = {};
     for (const key of STYLE_KEYS) {
       let val = cs[key];
-      // Normalize colors to rgb()/rgba() so the Figma plugin can parse them
       if (COLOR_KEYS.has(key) && val) {
         val = normalizeColor(val);
       }
       styles[key] = val;
     }
-    // Clean up font-family names
     styles.fontFamily = cleanFontFamily(styles.fontFamily);
-    // Normalize colors inside boxShadow string
     if (styles.boxShadow && styles.boxShadow !== "none") {
       styles.boxShadow = styles.boxShadow.replace(
         /color\([^)]+\)|oklch\([^)]+\)/gi,
         (match) => normalizeColor(match)
       );
     }
-    // Use bounding rect as a more reliable width/height source
     styles.width = rect.width + "px";
     styles.height = rect.height + "px";
-    // Absolute position on screen (used to compute relative offsets in the plugin)
     styles._boundingTop = rect.top;
     styles._boundingLeft = rect.left;
-    // Detect multi-line text: compare element height with line-height
     const lh = parseFloat(cs.lineHeight);
     if (!isNaN(lh) && lh > 0) {
       styles._isMultiLine = rect.height > lh * 1.4;
     } else {
-      // If lineHeight is "normal", estimate ~1.2 * fontSize
       const fs = parseFloat(cs.fontSize) || 16;
       styles._isMultiLine = rect.height > fs * 1.2 * 1.4;
     }
     return styles;
   }
 
-  /**
-   * Resolve SVG colors: replace "currentColor" with the actual computed color,
-   * and inline any CSS-driven fill/stroke attributes that aren't in the markup.
-   */
   function resolveSvgColors(svgEl) {
-    // Clone so we don't mutate the live DOM
     const clone = svgEl.cloneNode(true);
     const computedColor = getComputedStyle(svgEl).color;
 
-    // Replace currentColor everywhere in the clone
     const allEls = clone.querySelectorAll("*");
     const process = (el, originalEl) => {
       const cs = originalEl ? getComputedStyle(originalEl) : null;
 
-      // Handle fill
       const fill = el.getAttribute("fill");
       if (fill === "currentColor" || fill === "CurrentColor") {
         el.setAttribute("fill", computedColor);
@@ -374,7 +395,6 @@
         }
       }
 
-      // Handle stroke
       const stroke = el.getAttribute("stroke");
       if (stroke === "currentColor" || stroke === "CurrentColor") {
         el.setAttribute("stroke", computedColor);
@@ -385,8 +405,6 @@
         }
       }
 
-      // Handle SVG presentation attributes driven by CSS
-      // ALWAYS override with computed value — CSS takes priority over SVG attributes
       if (cs) {
         const svgAttrs = [
           "stroke-width", "stroke-linecap", "stroke-linejoin",
@@ -396,41 +414,31 @@
         for (const attr of svgAttrs) {
           const val = cs.getPropertyValue(attr);
           if (val && val !== "none") {
-            // SVG attributes are unitless — strip "px"
             el.setAttribute(attr, val.replace("px", ""));
           }
         }
       }
     };
 
-    // Process the root <svg> element itself
     const svgFill = clone.getAttribute("fill");
     if (svgFill === "currentColor" || svgFill === "CurrentColor") {
       clone.setAttribute("fill", computedColor);
     }
     if (!svgFill) {
-      // Many icon sets use CSS color inheritance without explicit fill
       clone.setAttribute("fill", computedColor);
     }
 
-    // Process all child elements
     const origChildren = svgEl.querySelectorAll("*");
     allEls.forEach((el, i) => {
       process(el, origChildren[i] || null);
     });
 
-    // Also do a string-level replacement for any remaining currentColor
     let html = clone.outerHTML;
     html = html.replace(/currentColor/gi, computedColor);
 
     return html;
   }
 
-  /**
-   * Recursively extract an element and its subtree.
-   * @param {Element} el
-   * @returns {Promise<object|null>}
-   */
   async function extractNode(el) {
     if (!(el instanceof Element)) return null;
     if (shouldSkip(el)) return null;
@@ -449,22 +457,16 @@
       styles,
     };
 
-    // ── SVG ──
     if (type === "svg") {
       node.svgContent = resolveSvgColors(el);
       return node;
     }
 
-    // ── Image ──
     if (type === "image") {
       node.src = await imageToBase64(el);
       return node;
     }
 
-    // ── Children ──
-    const childNodes = el.childNodes;
-
-    // Check if the element contains only text (no element children)
     const elementChildren = Array.from(el.children).filter(
       (c) => !SKIP_TAGS.has(c.tagName)
     );
@@ -479,21 +481,17 @@
       return node;
     }
 
-    // Mixed content: iterate childNodes to preserve text-node ordering
-    for (const child of childNodes) {
-      // Element node
+    for (const child of el.childNodes) {
       if (child.nodeType === Node.ELEMENT_NODE) {
         const extracted = await extractNode(child);
         if (extracted) node.children.push(extracted);
         continue;
       }
 
-      // Text node (inside a mixed-content parent)
       if (child.nodeType === Node.TEXT_NODE) {
         const text = child.textContent.trim();
         if (text.length === 0) continue;
 
-        // Create a virtual text child, inheriting parent text styles
         const parentCs = getComputedStyle(el);
         node.children.push({
           tag: "#text",
@@ -549,22 +547,24 @@
   // Capture + copy
   // ────────────────────────────────────────────
 
-  /**
-   * Flash an element green briefly to confirm capture.
-   */
-  function flashConfirmation(el) {
-    const prev = el.style.outline;
-    el.style.outline = "3px solid #4cd964";
-    setTimeout(() => {
-      el.style.outline = prev;
-    }, 600);
+  function copyToClipboard(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    Object.assign(ta.style, {
+      position: "fixed",
+      left: "-9999px",
+      top: "-9999px",
+      opacity: "0",
+    });
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
   }
 
-  /**
-   * Main capture flow: extract, serialise, copy, notify, cleanup.
-   */
   async function captureElement(el) {
-    cleanup(); // Remove picker immediately so it doesn't interfere
+    cleanupPicker();
 
     try {
       const tree = await extractNode(el);
@@ -574,13 +574,56 @@
       }
 
       const json = JSON.stringify(tree, null, 2);
-      await navigator.clipboard.writeText(json);
+      copyToClipboard(json);
 
-      flashConfirmation(el);
+      showToast("Copied to clipboard", "success");
       sendStatus("picked");
+      setTimeout(hideToast, 2000);
     } catch (err) {
-      console.error("[Div Picker] Capture failed:", err);
       sendStatus("error", "Capture failed: " + err.message);
     }
   }
+
+  async function captureFullPage() {
+    try {
+      const tree = await extractNode(document.body);
+      if (!tree) {
+        sendStatus("error", "Page could not be extracted");
+        return;
+      }
+
+      const json = JSON.stringify(tree);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = document.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase() + ".divpicker.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      showToast("File downloaded", "downloaded");
+      sendStatus("picked");
+      setTimeout(hideToast, 2500);
+    } catch (err) {
+      hideToast();
+      sendStatus("error", "Capture failed: " + err.message);
+    }
+  }
+
+  // ────────────────────────────────────────────
+  // Mode listener — popup tells us which mode to use
+  // ────────────────────────────────────────────
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "DIV_PICKER_MODE") {
+      if (msg.mode === "fullpage") {
+        captureFullPage();
+      } else {
+        startPicker();
+      }
+    }
+  });
 })();
